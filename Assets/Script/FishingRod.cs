@@ -1,4 +1,8 @@
 using UnityEngine;
+using UnityEngine.InputSystem;
+#if ENABLE_VR || UNITY_GAMECORE
+using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
+#endif
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
@@ -18,6 +22,7 @@ public sealed class FishingRod : MonoBehaviour
     private Transform hook;
     private Transform baitOnHook;
     private Transform bobber;
+    private Transform reelCrank;
     private LineRenderer line;
     private Vector3 previousTip;
     private Vector3 castStart;
@@ -30,12 +35,19 @@ public sealed class FishingRod : MonoBehaviour
     private bool castArmed;
     private bool needsReturn;
 
+#if ENABLE_VR || UNITY_GAMECORE
+    public static bool SimulatorActive => InputSystem.GetDevice<XRSimulatedHMD>() != null;
+#else
+    public static bool SimulatorActive => false;
+#endif
+
     public Phase Current { get; private set; }
     public bool Held => grab.isSelected;
     public Vector3 HookPosition => hook.position;
 
     public void Initialize(FishingLevel owner, Transform origin, XRGrabInteractable interactable,
-        Transform rodTip, Transform hookPoint, Transform attachedBait, Transform floatObject, LineRenderer fishingLine)
+        Transform rodTip, Transform hookPoint, Transform attachedBait, Transform floatObject,
+        LineRenderer fishingLine, Transform crank)
     {
         level = owner;
         rig = origin;
@@ -45,6 +57,7 @@ public sealed class FishingRod : MonoBehaviour
         baitOnHook = attachedBait;
         bobber = floatObject;
         line = fishingLine;
+        reelCrank = crank;
         grab.selectEntered.AddListener(OnGrab);
         grab.selectExited.AddListener(OnRelease);
         grab.activated.AddListener(OnActivate);
@@ -98,7 +111,10 @@ public sealed class FishingRod : MonoBehaviour
         }
 
         if (Held)
+        {
             ReadGesture();
+            ReadSimulatorShortcut();
+        }
 
         UpdateFishing();
         DrawLine();
@@ -134,20 +150,46 @@ public sealed class FishingRod : MonoBehaviour
                 }
                 break;
             case Phase.Bite:
-                if (velocity.y > 0.85f && now < deadline)
-                {
-                    if (!level.HookFish(landing))
-                    {
-                        Miss("В этой точке закончилась рыба.");
-                        break;
-                    }
-                    reelProgress = 0f;
-                    deadline = now + 5f;
-                    SetPhase(Phase.Reeling);
-                    Pulse(0.4f, 0.12f);
-                }
+                if (velocity.y > 0.85f)
+                    Strike(now);
                 break;
         }
+    }
+
+    private void ReadSimulatorShortcut()
+    {
+        if (Keyboard.current?.fKey.wasPressedThisFrame != true || !SimulatorActive)
+            return;
+
+        switch (Current)
+        {
+            case Phase.Empty when level.CanUseBaitShortcut:
+                AttachBait();
+                break;
+            case Phase.Ready when level.CanCast:
+                Cast(level.AimAtWater(tip.position), 2f);
+                break;
+            case Phase.Bite:
+                Strike(Time.time);
+                break;
+        }
+    }
+
+    private void Strike(float now)
+    {
+        if (now >= deadline)
+            return;
+
+        if (!level.HookFish(landing))
+        {
+            Miss("В этой точке закончилась рыба.");
+            return;
+        }
+
+        reelProgress = 0f;
+        deadline = now + 5f;
+        SetPhase(Phase.Reeling);
+        Pulse(0.4f, 0.12f);
     }
 
     private void Cast(Vector3 aim, float speed)
@@ -199,7 +241,10 @@ public sealed class FishingRod : MonoBehaviour
                 }
 
                 if (reelHeld)
+                {
                     reelProgress += Time.deltaTime / ReelDuration;
+                    reelCrank.Rotate(Vector3.right, 900f * Time.deltaTime, Space.Self);
+                }
                 bobber.position = Vector3.Lerp(landing, hook.position, reelProgress);
                 level.ReelFish(bobber.position);
                 if (reelProgress >= 1f)

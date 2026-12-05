@@ -32,6 +32,9 @@ public sealed class FishingLevel : MonoBehaviour
     private TextMesh guide;
     private GameObject markerPost;
     private Material propMaterial;
+    private Material rodMaterial;
+    private Material tackleMaterial;
+    private GameObject crateModel;
     private Material lineMaterial;
     private Vector3 rack;
     private Vector3 fishRest;
@@ -57,6 +60,9 @@ public sealed class FishingLevel : MonoBehaviour
             swimmer.RequireRod();
 
         propMaterial = new Material(Shader.Find("Standard"));
+        rodMaterial = MakeTackleMaterial("RodAlbedo", 0.26f);
+        tackleMaterial = MakeTackleMaterial("TacklePalette", 0.16f);
+        crateModel = LoadTackle<GameObject>("OpenCrate");
         lineMaterial = new Material(Shader.Find("Sprites/Default"));
         props = new GameObject("Fishing props").transform;
         props.SetParent(transform, false);
@@ -73,6 +79,8 @@ public sealed class FishingLevel : MonoBehaviour
         if (guide != null)
             Destroy(guide.gameObject);
         Destroy(propMaterial);
+        Destroy(rodMaterial);
+        Destroy(tackleMaterial);
         Destroy(lineMaterial);
     }
 
@@ -82,6 +90,11 @@ public sealed class FishingLevel : MonoBehaviour
         RecoverFish();
         UpdateGuide();
     }
+
+    public Vector3 AimAtWater(Vector3 from) => Vector3.ProjectOnPlane(Target - from, Vector3.up).normalized;
+
+    public bool CanUseBaitShortcut =>
+        bait.gameObject.activeSelf && !bait.isSelected && Vector3.Distance(PlayerPosition, bait.transform.position) < 1.8f;
 
     public void Hint(string message)
     {
@@ -173,7 +186,7 @@ public sealed class FishingLevel : MonoBehaviour
         if (landed == deliveredFish)
             landed = null;
 
-        Vector3 slot = transform.position + new Vector3(delivery.DeliveredCount == 1 ? -0.26f : 0.26f, 1.05f, 0f);
+        Vector3 slot = transform.position + new Vector3(delivery.DeliveredCount == 1 ? -0.26f : 0.26f, 0.94f, 0f);
         deliveredFish.StoreAt(slot);
         hintUntil = 0f;
         if (!rod.Held && !delivery.IsComplete)
@@ -235,7 +248,9 @@ public sealed class FishingLevel : MonoBehaviour
         }
         else if (rod.Current == FishingRod.Phase.Empty)
         {
-            action = "Другой рукой возьми наживку и поднеси к крючку.";
+            action = FishingRod.SimulatorActive
+                ? "Возьми наживку второй рукой или нажми F рядом с ящиком."
+                : "Другой рукой возьми наживку и поднеси к крючку.";
             destination = bait.transform.position;
         }
         else if (!CanCast && rod.Current == FishingRod.Phase.Ready)
@@ -249,9 +264,9 @@ public sealed class FishingLevel : MonoBehaviour
             showMarker = rod.Current == FishingRod.Phase.Ready;
             action = rod.Current switch
             {
-                FishingRod.Phase.Ready => "Направь удочку к кругу и махни вперёд.",
-                FishingRod.Phase.Bite => "Клюёт! Быстро подними удочку.",
-                FishingRod.Phase.Reeling => "Удерживай курок, чтобы подтянуть рыбу.",
+                FishingRod.Phase.Ready => FishingRod.SimulatorActive ? "F — забросить поплавок к метке." : "Направь удочку к кругу и махни вперёд.",
+                FishingRod.Phase.Bite => FishingRod.SimulatorActive ? "Клюёт! Нажми F для подсечки." : "Клюёт! Быстро подними удочку.",
+                FishingRod.Phase.Reeling => FishingRod.SimulatorActive ? "Удерживай ЛКМ, чтобы подтянуть рыбу." : "Удерживай курок, чтобы подтянуть рыбу.",
                 _ => "Следи за поплавком. Курок сматывает леску."
             };
         }
@@ -280,51 +295,87 @@ public sealed class FishingLevel : MonoBehaviour
     private void CreateTackle()
     {
         Transform root = Child("Fishing rod", props, Vector3.zero);
-        Transform handle = Primitive("Grip", PrimitiveType.Capsule, root,
-            Vector3.zero, new Vector3(0.072f, 0.13f, 0.072f), new Color(0.95f, 0.44f, 0.08f), true);
-        handle.localRotation = Quaternion.Euler(90f, 0f, 0f);
-        var pole = Primitive("Shaft", PrimitiveType.Cylinder, root, new Vector3(0f, 0f, 0.52f),
-            new Vector3(0.026f, 0.51f, 0.026f), new Color(0.12f, 0.20f, 0.17f));
-        pole.localRotation = Quaternion.Euler(90f, 0f, 0f);
-        Transform tip = Child("Rod tip", root, new Vector3(0f, 0f, 1.03f));
+        AddModel(LoadTackle<GameObject>("SpinningRod"), root, Vector3.zero, Vector3.one, rodMaterial);
+        Transform crank = AddModel(LoadTackle<GameObject>("ReelCrank"), root,
+            new Vector3(-0.025f, -0.049f, 0.107f), Vector3.one, rodMaterial);
+        var grip = root.gameObject.AddComponent<CapsuleCollider>();
+        grip.direction = 2;
+        grip.radius = 0.037f;
+        grip.height = 0.25f;
+
+        Transform tip = Child("Final line guide", root, new Vector3(0f, -0.009f, 1.522f));
         Transform hook = Child("Hook", root, new Vector3(0f, -0.18f, 0.35f));
-        Primitive("Hook bead", PrimitiveType.Sphere, hook, Vector3.zero, Vector3.one * 0.045f, Color.yellow);
-        Transform attachedBait = Primitive("Bait on hook", PrimitiveType.Sphere, hook, Vector3.down * 0.027f,
-            Vector3.one * 0.09f, new Color(0.94f, 0.22f, 0.10f));
-        Transform bobber = Primitive("Bobber", PrimitiveType.Sphere, props, Vector3.zero,
-            Vector3.one * 0.19f, new Color(1f, 0.22f, 0.12f));
-        Primitive("Bobber cap", PrimitiveType.Sphere, bobber, Vector3.up * 0.36f, Vector3.one * 0.64f, Color.white);
-        LineRenderer line = CreateLine(root.gameObject, 9, 0.007f, Color.white);
+        AddModel(LoadTackle<GameObject>("Hook"), hook, Vector3.zero, Vector3.one, tackleMaterial);
+        GameObject lureModel = LoadTackle<GameObject>("SoftLure");
+        Transform attachedBait = AddModel(lureModel, hook, new Vector3(0f, -0.027f, -0.009f),
+            Vector3.one * 0.58f, tackleMaterial);
+
+        Transform bobber = AddModel(LoadTackle<GameObject>("Float"), props,
+            Vector3.zero, Vector3.one, rodMaterial);
+        LineRenderer line = CreateLine(root.gameObject, 9, 0.005f, Color.white);
         XRGrabInteractable rodGrab = MakeGrabbable(root);
         rod = root.gameObject.AddComponent<FishingRod>();
-        rod.Initialize(this, player.transform, rodGrab, tip, hook, attachedBait, bobber, line);
+        rod.Initialize(this, player.transform, rodGrab, tip, hook, attachedBait, bobber, line, crank);
         ReturnRod();
 
-        Transform baitObject = Primitive("Bait", PrimitiveType.Sphere, props, Vector3.zero,
-            Vector3.one * 0.12f, new Color(0.94f, 0.22f, 0.10f), true);
+        Transform baitObject = Child("Bait", props, Vector3.zero);
+        AddModel(lureModel, baitObject, Vector3.zero, Vector3.one, tackleMaterial);
+        baitObject.gameObject.AddComponent<SphereCollider>().radius = 0.067f;
         bait = MakeGrabbable(baitObject);
         baitObject.position = BaitPosition(rack);
 
-        CreateRack("Camp tackle rack", rack);
+        GameObject bench = LoadTackle<GameObject>("Workbench");
+        CreateRack("Camp tackle rack", rack, bench, true);
         foreach (Spot spot in spots)
-            CreateRack("Bank tackle rack", AboveGround(spot.bank));
-        CreateRack("Catch tray", transform.position);
+            CreateRack("Bank tackle rack", AboveGround(spot.bank), bench, true);
+        CreateRack("Catch tray", transform.position, bench, false);
     }
 
-    private void CreateRack(string name, Vector3 floor)
+    private void CreateRack(string name, Vector3 floor, GameObject bench, bool baitRack)
     {
-        Transform table = Primitive(name, PrimitiveType.Cube, props, Vector3.zero,
-            new Vector3(1.4f, 0.78f, 0.8f), new Color(0.30f, 0.18f, 0.08f), true);
-        table.position = floor + Vector3.up * 0.39f;
+        Transform table = Child(name, props, Vector3.zero);
+        table.position = floor;
+        AddModel(bench, table, Vector3.zero, Vector3.one, tackleMaterial);
+        var collider = table.gameObject.AddComponent<BoxCollider>();
+        collider.center = Vector3.up * 0.39f;
+        collider.size = new Vector3(1.4f, 0.78f, 0.8f);
+
+        Vector3 position = baitRack ? new Vector3(0.25f, 0.78f, -0.25f) : Vector3.up * 0.78f;
+        Vector3 size = baitRack ? new Vector3(0.30f, 0.20f, 0.25f) : new Vector3(0.76f, 0.20f, 0.55f);
+        AddModel(crateModel, table, position, size, tackleMaterial);
     }
 
     private void PlaceRod(Vector3 home)
     {
-        rod.transform.SetPositionAndRotation(home + new Vector3(-0.4f, 0.92f, 0.05f),
+        rod.transform.SetPositionAndRotation(home + new Vector3(-0.4f, 0.90f, 0.05f),
             Quaternion.Euler(0f, 90f, 0f));
     }
 
-    private static Vector3 BaitPosition(Vector3 home) => home + new Vector3(0.25f, 0.88f, -0.25f);
+    private static Vector3 BaitPosition(Vector3 home) => home + new Vector3(0.25f, 0.91f, -0.25f);
+
+    private Material MakeTackleMaterial(string texture, float gloss)
+    {
+        var material = new Material(propMaterial) { mainTexture = LoadTackle<Texture2D>(texture) };
+        material.SetFloat("_Glossiness", gloss);
+        return material;
+    }
+
+    private static T LoadTackle<T>(string name) where T : Object =>
+        Resources.Load<T>("FishCatchTackle/" + name);
+
+    private static Transform AddModel(GameObject model, Transform parent, Vector3 position,
+        Vector3 scale, Material material)
+    {
+        Transform visual = Instantiate(model, parent, false).transform;
+        visual.localPosition = position;
+        visual.localScale = scale;
+        foreach (MeshRenderer renderer in visual.GetComponentsInChildren<MeshRenderer>())
+        {
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+        }
+        return visual;
+    }
 
     private void CreateGuide()
     {
