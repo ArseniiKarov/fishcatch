@@ -22,6 +22,8 @@ public class FishDeliveryZone : MonoBehaviour
 
     public int DeliveredCount => delivered.Count;
     public int Required => required;
+    public bool IsComplete => completed;
+    public event System.Action<FishSwim> FishDelivered;
 
     private void Start()
     {
@@ -52,6 +54,8 @@ public class FishDeliveryZone : MonoBehaviour
                 AudioSource.PlayClipAtPoint(completeSound, transform.position);
             onAllDelivered.Invoke();
         }
+
+        FishDelivered?.Invoke(fish);
     }
 
     private void OnDrawGizmos()

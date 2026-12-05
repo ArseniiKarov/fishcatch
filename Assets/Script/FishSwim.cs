@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 [RequireComponent(typeof(Rigidbody))]
 public class FishSwim : MonoBehaviour
@@ -36,6 +37,8 @@ public class FishSwim : MonoBehaviour
     [SerializeField] private AudioClip catchSound;
 
     private Rigidbody body;
+    private XRGrabInteractable grab;
+    private bool hooked;
     private Vector3[] points;
     private int currentIndex;
     private float pauseTimer;
@@ -90,11 +93,8 @@ public class FishSwim : MonoBehaviour
 
     private void FixedUpdate()
     {
-        if (caughtState)
-        {
-            body.useGravity = true;
+        if (caughtState || hooked)
             return;
-        }
 
         float dt = Time.fixedDeltaTime;
 
@@ -144,6 +144,75 @@ public class FishSwim : MonoBehaviour
     }
 
     public bool IsCaught => caughtState;
+    public bool IsHeld => grab != null && grab.isSelected;
+
+    public void RequireRod()
+    {
+        if (TryGetComponent(out grab))
+        {
+            grab.enabled = false;
+            grab.throwOnDetach = false;
+            grab.selectExited.AddListener(_ =>
+            {
+                if (!grab.isSelected && caughtState)
+                    body.isKinematic = false;
+            });
+        }
+    }
+
+    public void FollowHook(Vector3 position)
+    {
+        if (!hooked)
+        {
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.isKinematic = true;
+            body.detectCollisions = false;
+            hooked = true;
+        }
+
+        body.position = position;
+    }
+
+    public void ReleaseHook(Vector3 position)
+    {
+        RestAt(position);
+        body.isKinematic = false;
+        body.detectCollisions = true;
+        hooked = false;
+    }
+
+    public void Land(Vector3 position)
+    {
+        RestAt(position);
+        body.detectCollisions = true;
+        body.isKinematic = true;
+        hooked = false;
+        Catch();
+        if (grab != null)
+            grab.enabled = true;
+    }
+
+    public void StoreAt(Vector3 position)
+    {
+        if (grab != null)
+            grab.enabled = false;
+
+        RestAt(position);
+        body.isKinematic = true;
+        body.detectCollisions = false;
+        body.rotation = Quaternion.Euler(0f, 90f, 0f);
+    }
+
+    private void RestAt(Vector3 position)
+    {
+        if (!body.isKinematic)
+        {
+            body.linearVelocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+        }
+        body.position = position;
+    }
 
 
     public void Catch()
@@ -151,6 +220,7 @@ public class FishSwim : MonoBehaviour
         if (caughtState)
             return;
         caughtState = true;
+        body.useGravity = true;
         if (catchSound != null)
             AudioSource.PlayClipAtPoint(catchSound, transform.position);
     }
