@@ -1,8 +1,4 @@
 using UnityEngine;
-using UnityEngine.InputSystem;
-#if ENABLE_VR || UNITY_GAMECORE
-using UnityEngine.XR.Interaction.Toolkit.Inputs.Simulation;
-#endif
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
@@ -34,15 +30,11 @@ public sealed class FishingRod : MonoBehaviour
     private bool reelHeld;
     private bool castArmed;
     private bool needsReturn;
-
-#if ENABLE_VR || UNITY_GAMECORE
-    public static bool SimulatorActive => InputSystem.GetDevice<XRSimulatedHMD>() != null;
-#else
-    public static bool SimulatorActive => false;
-#endif
+    private Transform desktopGrip;
+    private bool hasGestureSample;
 
     public Phase Current { get; private set; }
-    public bool Held => grab.isSelected;
+    public bool Held => desktopGrip != null || grab.isSelected;
     public Vector3 HookPosition => hook.position;
 
     public void Initialize(FishingLevel owner, Transform origin, XRGrabInteractable interactable,
@@ -71,11 +63,51 @@ public sealed class FishingRod : MonoBehaviour
         Pulse(0.25f, 0.08f);
     }
 
+    public void SetDesktopGrip(Transform grip)
+    {
+        desktopGrip = grip;
+        grab.enabled = false;
+        if (grip == null)
+        {
+            ResetLine();
+            level.ReturnRod();
+        }
+    }
+
+    public void FishDesktop()
+    {
+        if (desktopGrip == null)
+            return;
+
+        switch (Current)
+        {
+            case Phase.Empty when level.CanUseBaitShortcut:
+                AttachBait();
+                break;
+            case Phase.Ready when level.CanCast:
+                Cast(level.AimAtWater(tip.position), 2f);
+                break;
+            case Phase.Bite:
+                Strike(Time.time);
+                break;
+        }
+    }
+
+    public void SetDesktopReel(bool held) => reelHeld = desktopGrip != null && held && Current == Phase.Reeling;
+
+    public void ResetLine()
+    {
+        reelHeld = false;
+        if (Current >= Phase.Casting)
+            Miss("Леска смотана. Возьми новую наживку.");
+    }
+
     private void OnGrab(SelectEnterEventArgs args)
     {
         hand = args.interactorObject as XRBaseInputInteractor;
         sampleAt = Time.time + 0.2f;
         castArmed = false;
+        hasGestureSample = false;
         needsReturn = false;
     }
 
@@ -110,11 +142,10 @@ public sealed class FishingRod : MonoBehaviour
             level.ReturnRod();
         }
 
-        if (Held)
-        {
+        if (desktopGrip != null)
+            transform.SetPositionAndRotation(desktopGrip.position, desktopGrip.rotation);
+        else if (Held)
             ReadGesture();
-            ReadSimulatorShortcut();
-        }
 
         UpdateFishing();
         DrawLine();
@@ -125,12 +156,17 @@ public sealed class FishingRod : MonoBehaviour
         Vector3 localTip = rig.InverseTransformPoint(tip.position);
         float now = Time.time;
         float elapsed = now - sampleAt;
-        if (elapsed < 0.025f)
+        if (elapsed < 0f)
+            return;
+        if (!hasGestureSample)
         {
-            if (elapsed < 0f)
-                previousTip = localTip;
+            previousTip = localTip;
+            sampleAt = now;
+            hasGestureSample = true;
             return;
         }
+        if (elapsed < 0.025f)
+            return;
 
         // Measure the swing relative to the rig so locomotion doesn't cast or strike.
         Vector3 velocity = rig.TransformDirection((localTip - previousTip) / elapsed);
@@ -152,25 +188,6 @@ public sealed class FishingRod : MonoBehaviour
             case Phase.Bite:
                 if (velocity.y > 0.85f)
                     Strike(now);
-                break;
-        }
-    }
-
-    private void ReadSimulatorShortcut()
-    {
-        if (Keyboard.current?.fKey.wasPressedThisFrame != true || !SimulatorActive)
-            return;
-
-        switch (Current)
-        {
-            case Phase.Empty when level.CanUseBaitShortcut:
-                AttachBait();
-                break;
-            case Phase.Ready when level.CanCast:
-                Cast(level.AimAtWater(tip.position), 2f);
-                break;
-            case Phase.Bite:
-                Strike(Time.time);
                 break;
         }
     }

@@ -42,6 +42,11 @@ public sealed class FishingLevel : MonoBehaviour
     private string hint;
     private string displayedAction;
     private int displayedCount = -1;
+    private Transform desktopGrip;
+    private Transform desktopFishGrip;
+    private bool carryingOnDesktop;
+
+    private bool Desktop => desktopGrip != null;
 
     private Spot CurrentSpot => spots[Mathf.Min(delivery.DeliveredCount, spots.Length - 1)];
     private Vector3 Bank => AboveGround(CurrentSpot.bank);
@@ -70,6 +75,17 @@ public sealed class FishingLevel : MonoBehaviour
         CreateTackle();
         CreateGuide();
         delivery.FishDelivered += OnFishDelivered;
+
+        if (FishingDesktopControls.ShouldUseDesktop())
+        {
+            var controls = player.gameObject.AddComponent<FishingDesktopControls>();
+            controls.Initialize(this, player);
+            Transform camera = player.Camera.transform;
+            desktopGrip = Child("Desktop rod grip", camera, new Vector3(0.35f, -0.39f, 0.39f));
+            desktopGrip.localRotation = Quaternion.Euler(-12f, -9f, 0f);
+            desktopFishGrip = Child("Desktop fish grip", camera, new Vector3(-0.31f, -0.37f, 0.56f));
+            rod.SetDesktopGrip(null);
+        }
     }
 
     private void OnDestroy()
@@ -90,6 +106,44 @@ public sealed class FishingLevel : MonoBehaviour
         RecoverFish();
         UpdateGuide();
     }
+
+    private void LateUpdate()
+    {
+        if (carryingOnDesktop && landed != null)
+            landed.CarryAt(desktopFishGrip.position, desktopFishGrip.rotation);
+    }
+
+    public void InteractDesktop()
+    {
+        if (!Desktop || delivery.IsComplete)
+            return;
+
+        if (carryingOnDesktop)
+        {
+            if (DistanceOnGround(PlayerPosition, transform.position) <= 1.8f)
+                delivery.Deliver(landed);
+            return;
+        }
+
+        if (landed != null)
+        {
+            if (Vector3.Distance(PlayerPosition, landed.transform.position) <= 1.8f)
+            {
+                carryingOnDesktop = true;
+                landed.CarryAt(desktopFishGrip.position, desktopFishGrip.rotation);
+            }
+            return;
+        }
+
+        if (rod.Held)
+            rod.SetDesktopGrip(null);
+        else if (Vector3.Distance(PlayerPosition, rod.transform.position) <= 1.8f)
+            rod.SetDesktopGrip(desktopGrip);
+    }
+
+    public void FishDesktop() => rod.FishDesktop();
+    public void SetDesktopReel(bool held) => rod.SetDesktopReel(held);
+    public void ResetDesktopLine() => rod.ResetLine();
 
     public Vector3 AimAtWater(Vector3 from) => Vector3.ProjectOnPlane(Target - from, Vector3.up).normalized;
 
@@ -173,7 +227,7 @@ public sealed class FishingLevel : MonoBehaviour
 
     private void RecoverFish()
     {
-        if (landed == null || landed.IsHeld)
+        if (landed == null || carryingOnDesktop || landed.IsHeld)
             return;
 
         Vector3 position = landed.transform.position;
@@ -184,7 +238,10 @@ public sealed class FishingLevel : MonoBehaviour
     private void OnFishDelivered(FishSwim deliveredFish)
     {
         if (landed == deliveredFish)
+        {
             landed = null;
+            carryingOnDesktop = false;
+        }
 
         Vector3 slot = transform.position + new Vector3(delivery.DeliveredCount == 1 ? -0.26f : 0.26f, 0.94f, 0f);
         deliveredFish.StoreAt(slot);
@@ -230,14 +287,17 @@ public sealed class FishingLevel : MonoBehaviour
         }
         else if (landed != null)
         {
-            action = landed.IsHeld ? "Отнеси рыбу в зону у костра." : "Возьми пойманную рыбу.";
-            destination = landed.IsHeld ? transform.position : landed.transform.position;
+            bool carrying = carryingOnDesktop || landed.IsHeld;
+            action = Desktop
+                ? (carrying ? "Подойди к ящику у костра и нажми E." : "Подойди к рыбе и нажми E.")
+                : (carrying ? "Отнеси рыбу в зону у костра." : "Возьми пойманную рыбу.");
+            destination = carrying ? transform.position : landed.transform.position;
         }
         else if (!rod.Held)
         {
-            action = delivery.DeliveredCount == 0
-                ? "Для ужина нужна рыба. Возьми удочку кнопкой захвата."
-                : "Возьми удочку для второй рыбы.";
+            action = Desktop
+                ? "Подойди к стойке и нажми E, чтобы взять удочку."
+                : "Для ужина нужна рыба. Возьми удочку кнопкой захвата.";
             destination = rod.transform.position;
         }
         else if (Time.time < hintUntil &&
@@ -248,8 +308,8 @@ public sealed class FishingLevel : MonoBehaviour
         }
         else if (rod.Current == FishingRod.Phase.Empty)
         {
-            action = FishingRod.SimulatorActive
-                ? "Возьми наживку второй рукой или нажми F рядом с ящиком."
+            action = Desktop
+                ? "Подойди к ящику и нажми F, чтобы насадить наживку."
                 : "Другой рукой возьми наживку и поднеси к крючку.";
             destination = bait.transform.position;
         }
@@ -264,12 +324,15 @@ public sealed class FishingLevel : MonoBehaviour
             showMarker = rod.Current == FishingRod.Phase.Ready;
             action = rod.Current switch
             {
-                FishingRod.Phase.Ready => FishingRod.SimulatorActive ? "F — забросить поплавок к метке." : "Направь удочку к кругу и махни вперёд.",
-                FishingRod.Phase.Bite => FishingRod.SimulatorActive ? "Клюёт! Нажми F для подсечки." : "Клюёт! Быстро подними удочку.",
-                FishingRod.Phase.Reeling => FishingRod.SimulatorActive ? "Удерживай ЛКМ, чтобы подтянуть рыбу." : "Удерживай курок, чтобы подтянуть рыбу.",
-                _ => "Следи за поплавком. Курок сматывает леску."
+                FishingRod.Phase.Ready => Desktop ? "F — забросить поплавок к метке." : "Направь удочку к кругу и махни вперёд.",
+                FishingRod.Phase.Bite => Desktop ? "Клюёт! Нажми F для подсечки." : "Клюёт! Быстро подними удочку.",
+                FishingRod.Phase.Reeling => Desktop ? "Удерживай ЛКМ, чтобы подтянуть рыбу." : "Удерживай курок, чтобы подтянуть рыбу.",
+                _ => Desktop ? "Следи за поплавком. R сматывает леску." : "Следи за поплавком. Курок сматывает леску."
             };
         }
+
+        if (Desktop && Cursor.lockState != CursorLockMode.Locked)
+            action = "Щёлкни по окну игры. WASD — ходьба, мышь — обзор.";
 
         marker.gameObject.SetActive(showMarker);
         if (showMarker)

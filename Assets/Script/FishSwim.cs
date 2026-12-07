@@ -193,6 +193,14 @@ public class FishSwim : MonoBehaviour
             grab.enabled = true;
     }
 
+    public void CarryAt(Vector3 position, Quaternion rotation)
+    {
+        body.isKinematic = true;
+        body.detectCollisions = false;
+        body.position = position;
+        body.rotation = rotation;
+    }
+
     public void StoreAt(Vector3 position)
     {
         if (grab != null)
