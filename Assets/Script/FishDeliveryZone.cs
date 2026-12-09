@@ -22,6 +22,8 @@ public class FishDeliveryZone : MonoBehaviour
 
     public int DeliveredCount => delivered.Count;
     public int Required => required;
+    public bool IsComplete => completed;
+    public event System.Action<FishSwim> FishDelivered;
 
     private void Start()
     {
@@ -30,18 +32,15 @@ public class FishDeliveryZone : MonoBehaviour
             : FindObjectsByType<FishSwim>(FindObjectsSortMode.None).Length;
     }
 
-    private void OnTriggerEnter(Collider other)
+    private void OnTriggerEnter(Collider other) => Deliver(other.GetComponentInParent<FishSwim>());
+
+    public void Deliver(FishSwim fish)
     {
-        if (completed)
+        if (completed || fish == null || (requireCaught && !fish.IsCaught))
             return;
 
-        FishSwim fish = other.GetComponentInParent<FishSwim>();
-        if (fish == null || delivered.Contains(fish))
+        if (!delivered.Add(fish))
             return;
-        if (requireCaught && !fish.IsCaught)
-            return;
-
-        delivered.Add(fish);
         if (deliverSound != null)
             AudioSource.PlayClipAtPoint(deliverSound, transform.position);
 
@@ -50,8 +49,10 @@ public class FishDeliveryZone : MonoBehaviour
             completed = true;
             if (completeSound != null)
                 AudioSource.PlayClipAtPoint(completeSound, transform.position);
-            onAllDelivered.Invoke();
+            onAllDelivered?.Invoke();
         }
+
+        FishDelivered?.Invoke(fish);
     }
 
     private void OnDrawGizmos()
